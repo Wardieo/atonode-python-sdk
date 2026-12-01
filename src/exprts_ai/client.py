@@ -1,0 +1,240 @@
+"""Background connectivity never touches robot control or framework objects."""
+
+import platform
+import random
+import threading
+from dataclasses import dataclass
+from enum import Enum
+
+from .config import Config
+from .errors import (
+    APIError,
+    AuthenticationError,
+    ConfigurationError,
+    ExprtsError,
+    ProtocolError,
+    TransportError,
+)
+from .models import DeviceInfo
+from .transport import HTTPTransport
+
+
+class ConnectionState(str, Enum):
+    STOPPED = "stopped"
+    CONNECTING = "connecting"
+    CONNECTED = "connected"
+    RETRYING = "retrying"
+    AUTHENTICATION_FAILED = "authentication_failed"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class ConnectionStatus:
+    state: ConnectionState
+    device: DeviceInfo | None
+    error: str | None
+
+
+class ExprtsClient:
+    """Robot device client. ``start`` is nonblocking; direct requests are blocking.
+
+    Credentials identify the robot on the server. No project or robot IDs are sent.
+    Instances own one background worker and serialize their HTTP requests.
+    """
+
+    def __init__(
+        self,
+        *,
+        api_url: str | None = None,
+        device_token: str | None = None,
+        timeout: float = 3.0,
+        max_backoff: float = 30.0,
+        max_retry_after: float = 300.0,
+        integration: str = "python",
+        runtime: str | None = None,
+    ):
+        self._config = Config.from_env(
+            api_url=api_url,
+            device_token=device_token,
+            timeout=timeout,
+            max_backoff=max_backoff,
+            max_retry_after=max_retry_after,
+        )
+        self._payload = {
+            "integration": integration,
+            "runtime": runtime if runtime is not None else "python-" + platform.python_version(),
+            "client_version": "0.1.0",
+        }
+        for value in self._payload.values():
+            if (
+                not isinstance(value, str)
+                or not 1 <= len(value.strip()) <= 100
+                or any(ord(c) < 32 for c in value)
+                or "exprts_dev_" in value
+                or "exprts_sk_" in value
+            ):
+                raise ConfigurationError(
+                    "Client metadata must be 1–100 characters "
+                    "without credentials or control characters"
+                )
+        self._transport = HTTPTransport(self._config)
+        self._http_lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._connected = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._status = ConnectionStatus(ConnectionState.STOPPED, None, None)
+
+    @property
+    def status(self) -> ConnectionStatus:
+        with self._lock:
+            return self._status
+
+    @property
+    def is_connected(self) -> bool:
+        return self._connected.is_set()
+
+    def _set_status(
+        self, state: ConnectionState, device: DeviceInfo | None = None, error: str | None = None
+    ) -> None:
+        with self._lock:
+            self._status = ConnectionStatus(state, device or self._status.device, error)
+            if state == ConnectionState.CONNECTED:
+                self._connected.set()
+            else:
+                self._connected.clear()
+
+    def _request(self, operation: str) -> DeviceInfo:
+        with self._http_lock:
+            result = DeviceInfo.parse(
+                self._transport.request(
+                    operation,
+                    self._payload if operation == "heartbeat" else None,
+                )
+            )
+            previous = self.status.device
+            if previous and (previous.robot_id, previous.project_id) != (
+                result.robot_id,
+                result.project_id,
+            ):
+                raise ProtocolError("Device identity changed unexpectedly")
+            with self._lock:
+                self._status = ConnectionStatus(self._status.state, result, self._status.error)
+            return result
+
+    def verify(self) -> DeviceInfo:
+        """Validate credentials without marking the robot connected or retrying."""
+        try:
+            return self._request("verify")
+        except ExprtsError as error:
+            self._record_failure(error)
+            raise
+
+    def heartbeat(self) -> DeviceInfo:
+        """Send one heartbeat; failures propagate without automatic retries."""
+        try:
+            result = self._request("heartbeat")
+        except ExprtsError as error:
+            self._record_failure(error)
+            raise
+        self._set_status(ConnectionState.CONNECTED, result)
+        return result
+
+    def _record_failure(self, error: ExprtsError) -> None:
+        state = ConnectionState.RETRYING
+        if isinstance(error, AuthenticationError):
+            state = ConnectionState.AUTHENTICATION_FAILED
+        elif isinstance(error, ProtocolError) or (
+            isinstance(error, APIError) and not error.retryable
+        ):
+            state = ConnectionState.FAILED
+        self._set_status(state, error=str(error))
+
+    def connect(self) -> DeviceInfo:
+        """Verify and send the first heartbeat synchronously, without retries."""
+        self.verify()
+        return self.heartbeat()
+
+    def start(self) -> "ExprtsClient":
+        """Start one background worker. A stopped client can be restarted."""
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                raise RuntimeError("Connectivity worker is already running")
+            self._stop.clear()
+            self._set_status(ConnectionState.CONNECTING)
+            self._thread = threading.Thread(
+                target=self._run, name="exprts-connectivity", daemon=True
+            )
+            self._thread.start()
+        return self
+
+    def stop(self, timeout: float | None = None) -> bool:
+        """Interrupt retry waits and join the worker; return whether it stopped.
+
+        An in-flight HTTP request cannot be cancelled. The default join budget is
+        the configured socket timeout plus one second. Never call from a control loop.
+        """
+        self._stop.set()
+        self._connected.clear()
+        with self._lock:
+            thread = self._thread
+        if thread is not None:
+            thread.join(self._config.timeout + 1 if timeout is None else timeout)
+        stopped = thread is None or not thread.is_alive()
+        if stopped:
+            self._set_status(ConnectionState.STOPPED)
+        return stopped
+
+    close = stop
+
+    def wait_until_connected(self, timeout: float = 10.0) -> bool:
+        """Wait up to timeout seconds for a successful heartbeat."""
+        return self._connected.wait(timeout)
+
+    def _run(self) -> None:
+        verified = False
+        delay = 1.0
+        try:
+            while not self._stop.is_set():
+                try:
+                    if not verified:
+                        self.verify()
+                        verified = True
+                    result = self.heartbeat()
+                    delay = 1.0
+                    self._stop.wait(result.heartbeat_interval_seconds)
+                except AuthenticationError as error:
+                    self._set_status(ConnectionState.AUTHENTICATION_FAILED, error=str(error))
+                    return
+                except (TransportError, APIError) as error:
+                    if isinstance(error, APIError) and not error.retryable:
+                        self._set_status(ConnectionState.FAILED, error=str(error))
+                        return
+                    verified = False
+                    self._set_status(ConnectionState.RETRYING, error=str(error))
+                    wait = random.uniform(
+                        min(delay, self._config.max_backoff) / 2,
+                        min(delay, self._config.max_backoff),
+                    )
+                    if isinstance(error, APIError) and error.retry_after is not None:
+                        wait = max(wait, error.retry_after)
+                    self._stop.wait(wait)
+                    delay = min(delay * 2, self._config.max_backoff)
+                except ProtocolError as error:
+                    self._set_status(ConnectionState.FAILED, error=str(error))
+                    return
+                except Exception:
+                    # Do not expose arbitrary exception messages or thread tracebacks.
+                    self._set_status(
+                        ConnectionState.FAILED, error="Unexpected connectivity failure"
+                    )
+                    return
+        finally:
+            if self._stop.is_set():
+                self._set_status(ConnectionState.STOPPED)
+
+    def __enter__(self) -> "ExprtsClient":
+        return self.start()
+
+    def __exit__(self, *_: object) -> None:
+        self.stop()
