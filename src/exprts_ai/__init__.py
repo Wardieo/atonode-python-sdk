@@ -2,6 +2,8 @@
 
 from .client import ConnectionState, ConnectionStatus, ExprtsClient
 from .config import Config
+from .data import ProjectDataClient
+from .datasets import ProjectDatasetClient, ProjectPipelineClient
 from .errors import (
     APIError,
     AuthenticationError,
@@ -10,9 +12,14 @@ from .errors import (
     ProtocolError,
     TransportError,
 )
+from .experiences import ProjectExperienceClient
 from .models import DeviceInfo
+from .realtime import ProjectRealtimeClient
+from .recording import StreamRecorder
+from .storage import ProjectStorageClient
+from .sync import OfflineBuffer
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = [
     "ExprtsClient",
     "Config",
@@ -26,4 +33,12 @@ __all__ = [
     "ProtocolError",
     "TransportError",
     "__version__",
+    "ProjectDataClient",
+    "StreamRecorder",
+    "ProjectExperienceClient",
+    "ProjectStorageClient",
+    "OfflineBuffer",
+    "ProjectRealtimeClient",
+    "ProjectDatasetClient",
+    "ProjectPipelineClient",
 ]

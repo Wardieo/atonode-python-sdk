@@ -1,15 +1,19 @@
 # Exprts.ai Python SDK
 
-Connectivity-only SDK v0.1.0 for Python 3.10+. Distribution: **exprts-ai**. Import: **exprts_ai**. No runtime dependencies.
+SDK v0.2.0, for Python 3.10+. Distribution: **exprts-ai**. Import: **exprts_ai**. No runtime dependencies.
 
-This source is prepared locally. Installation from PyPI becomes available after a separate release; the commands below currently use a local checkout or wheel.
+Published on [PyPI](https://pypi.org/project/exprts-ai/0.2.0/). Source and quick-start documentation: [Wardieo/exprts-python-sdk](https://github.com/Wardieo/exprts-python-sdk).
+
+## SDK 0.2.0 release
+
+Version 0.2.0 adds project tables, streams and recording policies, verified storage transfers, episodes, durable offline buffers, realtime subscriptions, datasets and external pipeline clients. It is published on PyPI. Install with `python -m pip install exprts-ai==0.2.0`.
 
 ## Quick start
 
 Register a robot in the customer dashboard and generate its **device credential**. A project API key cannot authenticate a device. Identity is determined by the server; do not supply robot or project IDs.
 
 ```bash
-python -m pip install /path/to/python-sdk
+python -m pip install exprts-ai==0.2.0
 export EXPRTS_API_URL=https://api.exprts.ai
 read -rs -p 'Device credential: ' EXPRTS_DEVICE_TOKEN
 export EXPRTS_DEVICE_TOKEN
@@ -41,7 +45,7 @@ finally:
     client.close()
 ```
 
-After release the installation command will be `python -m pip install exprts-ai==0.1.0`.
+For local development, install a checkout with `python -m pip install /path/to/python-sdk`.
 
 ## API
 
@@ -86,3 +90,38 @@ The included CI workflow runs after this directory is exported as the root of it
 ## License and contribution
 
 Apache License 2.0 applies to this SDK directory only. It does not license the surrounding platform repository. Report security issues privately to the SDK maintainer; do not include credentials in issues, logs or screenshots. Contributions should include focused tests and pass the checks above.
+
+## Tables and stream recording (0.2.0)
+
+PyPI `0.2.0` includes these APIs; the older `0.1.0` remains connectivity-only. APIs include `ExprtsClient.get_stream()`, `ingest_stream()`, `recorder()` and `ProjectDataClient` for typed table CRUD/history queries. Install `exprts-ai==0.2.0` to use these APIs. Recording is bounded and in memory, with dropped-sample counters; the later development extension also supports persistent historical synchronization through OfflineBuffer. Configure recorders outside safety-critical control loops.
+
+
+## Experiences and storage (0.2.0)
+
+Version `0.2.0` also provides `ProjectExperienceClient` (tasks, episodes, original events and completion), `ProjectStorageClient` (verified multipart uploads and checksum-verified downloads), and robot-scoped `ExprtsClient.get_task`, `create_episode`, `append_events` and `complete_episode`. These are blocking methods: call from a separate collection worker, outside safety-critical control loops. The local development version now also includes `OfflineBuffer` for bounded persistent synchronization and `ProjectRealtimeClient` for authenticated cursor subscriptions. These additions are included in PyPI 0.2.0.
+
+Use project clients only on trusted servers, with `tasks:read/write`, `episodes:read/write` and `storage:read/write` scopes as needed. Keep operation idempotency keys and source event sequences stable when retrying. Finalized episodes and original events cannot be edited. Raw camera/depth data uses verified storage files; telemetry links use persisted stream batch file IDs. Devices use their own credentials for episode collection and cannot impersonate another robot; project storage keys must stay on trusted backend services.
+
+`upload_file(path, idempotency_key=..., content_type=...)` resumes the same reservation by re-uploading bounded parts. `download_file(file_id, destination, max_bytes=...)` streams to a temporary file and verifies size/SHA-256 before replacing the destination. Signed URLs receive no project bearer key. Install 0.2.0 or later for these features.
+
+
+### Offline buffers and realtime (0.2.0)
+
+`OfflineBuffer(directory, scope=..., max_bytes=..., stream_bytes=..., overflow="reject")`
+provides SQLite-backed FIFO synchronization outside robot control loops. Use `start(client)`,
+`status()`, `retry(job_id)` and `discard(job_id)`. A stable scope identifies the origin/project/robot,
+never a credential. Reopen the same directory after a restart. Queue retries retain idempotency
+keys and integrity hashes; terminal failures block the queue. `enqueue_file(path)` takes a bounded
+immutable recording snapshot. StreamRecorder accepts `offline_buffer=` and a cached `resource=`
+for startup without network access. Close the recorder before closing its buffer.
+
+`ProjectRealtimeClient(...).events(topics, stream_ids=..., stop=...)` yields project-scoped
+robot, episode-completion, file-completion or live-stream notifications. Keep cursors to resume,
+deduplicate by sequence, and inspect `diagnostics` for replay gaps. Public browser applications
+must use signed-in sessions rather than embedding project API keys.
+
+### Datasets and pipelines (0.2.0)
+
+Version 0.2.0 exports `ProjectDatasetClient` and `ProjectPipelineClient` for trusted server applications. They use project-scoped API keys, immutable dataset manifests, bounded raw downloads and existing verified Storage transfers. `ProjectExperienceClient.export_episodes()` and `.download_episodes()` retrieve original event metadata and associated files. These additions are not part of the published connectivity-only v0.1.0 release.
+
+Dataset registration accepts selected completed episode IDs, verified imported files (roles: `data`, `annotation`, `evaluation`), observation/action field descriptions and an idempotency key. Download methods require a separately configured `ProjectStorageClient` with `storage:read`; default maximum total size is 1 GiB. Format declarations do not convert or validate third-party file formats. Webhook configuration requires `pipelines:write` and backend encryption configuration. Keep project API keys out of browser clients and robot control loops.

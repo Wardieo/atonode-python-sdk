@@ -1,6 +1,8 @@
 """Bounded standard-library HTTP transport. No redirects or ambient proxies."""
 
+import gzip
 import json
+import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException
@@ -41,22 +43,31 @@ class HTTPTransport:
         # System proxies can leak bearer credentials when configured incorrectly.
         self._opener = build_opener(ProxyHandler({}), _NoRedirects())
 
-    def request(self, operation: str, payload: dict[str, str] | None = None) -> Any:
-        if operation not in ("verify", "heartbeat"):
+    def request(self, operation: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        if operation not in ("verify", "heartbeat", "experiences/episodes") and not re.fullmatch(
+            r"(?:streams/[0-9a-f-]{36}(?:/batches)?|experiences/tasks/[0-9a-f-]{36}|experiences/episodes/[0-9a-f-]{36}/(?:events|complete))",
+            operation,
+        ):
             raise ValueError("Unsupported device operation")
+        encoded = json.dumps(payload, allow_nan=False).encode() if payload is not None else None
+        if encoded and len(encoded) > 2 * 1024 * 1024:
+            raise ValueError("Request exceeds 2 MiB")
         request = Request(
             self._config.api_url + "/v1/device/" + operation,
-            data=json.dumps(payload, allow_nan=False).encode() if payload is not None else None,
+            data=gzip.compress(encoded, mtime=0)
+            if encoded is not None and operation.endswith("/batches")
+            else encoded,
             headers={
                 "Authorization": "Bearer " + self._config.device_token,
                 "Content-Type": "application/json",
                 "Accept": "application/json",
-                "User-Agent": "exprts-ai/0.1.0",
+                **({"Content-Encoding": "gzip"} if operation.endswith("/batches") else {}),
+                "User-Agent": "exprts-ai/0.2.0",
             },
         )
         try:
             with self._opener.open(request, timeout=self._config.timeout) as response:
-                if response.status != 200:
+                if response.status not in (200, 201):
                     raise APIError(response.status)
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
         except HTTPError as error:
@@ -73,6 +84,9 @@ class HTTPTransport:
             result = json.loads(raw)
             if not isinstance(result, dict) or "data" not in result:
                 raise ValueError
-            return result["data"]
+            data = result["data"]
+            if not isinstance(data, dict):
+                raise ValueError("Expected data object")
+            return data
         except (ValueError, UnicodeError, RecursionError):
             raise ProtocolError("Invalid JSON response") from None

@@ -1,5 +1,12 @@
 """Background connectivity never touches robot control or framework objects."""
 
+from typing import TYPE_CHECKING, Any
+
+from ._types import Identifier, JSONDict
+
+if TYPE_CHECKING:
+    from .recording import StreamRecorder
+
 import platform
 import random
 import threading
@@ -63,7 +70,7 @@ class ExprtsClient:
         self._payload = {
             "integration": integration,
             "runtime": runtime if runtime is not None else "python-" + platform.python_version(),
-            "client_version": "0.1.0",
+            "client_version": "0.2.0",
         }
         for value in self._payload.values():
             if (
@@ -238,3 +245,51 @@ class ExprtsClient:
 
     def __exit__(self, *_: object) -> None:
         self.stop()
+
+    def get_stream(self, stream_id: Identifier) -> JSONDict:
+        """Fetch the assigned schema and recording policy (blocking)."""
+        from uuid import UUID
+
+        with self._http_lock:
+            return self._transport.request("streams/" + str(UUID(str(stream_id))))
+
+    def ingest_stream(self, stream_id: Identifier, batch: JSONDict) -> JSONDict:
+        """Submit a bounded batch (blocking); prefer recorder() in robot loops."""
+        from uuid import UUID
+
+        with self._http_lock:
+            return self._transport.request(
+                "streams/" + str(UUID(str(stream_id))) + "/batches", batch
+            )
+
+    def recorder(self, stream_id: Identifier, **options: Any) -> "StreamRecorder":
+        from .recording import StreamRecorder
+
+        return StreamRecorder(self, stream_id, **options)
+
+    def get_task(self, task_id: Identifier) -> JSONDict:
+        from uuid import UUID
+
+        with self._http_lock:
+            return self._transport.request("experiences/tasks/" + str(UUID(str(task_id))))
+
+    def create_episode(self, **definition: Any) -> JSONDict:
+        """Start an episode for this robot (blocking, outside control loops)."""
+        with self._http_lock:
+            return self._transport.request("experiences/episodes", definition)
+
+    def append_events(self, episode_id: Identifier, events: list[JSONDict]) -> JSONDict:
+        from uuid import UUID
+
+        with self._http_lock:
+            return self._transport.request(
+                "experiences/episodes/" + str(UUID(str(episode_id))) + "/events", {"events": events}
+            )
+
+    def complete_episode(self, episode_id: Identifier, **outcome: Any) -> JSONDict:
+        from uuid import UUID
+
+        with self._http_lock:
+            return self._transport.request(
+                "experiences/episodes/" + str(UUID(str(episode_id))) + "/complete", outcome
+            )
