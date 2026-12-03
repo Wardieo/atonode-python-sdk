@@ -3,6 +3,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+
 from exprts_ai import APIError, OfflineBuffer, TransportError
 from exprts_ai.errors import ProtocolError
 

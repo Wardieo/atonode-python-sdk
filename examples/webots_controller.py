@@ -1,8 +1,8 @@
-"""Install exprts-ai into Webots' Python environment before using this controller."""
+"""Install atonode_sdk into Webots' Python environment before using this controller."""
 
 from controller import Robot  # Webots supplies this module.
 
-from atonode import ConfigurationError, AtonodeClient
+from atonode import AtonodeClient, ConfigurationError
 
 robot = Robot()
 timestep = int(robot.getBasicTimeStep())
