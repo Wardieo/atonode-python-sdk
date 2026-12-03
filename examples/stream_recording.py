@@ -1,6 +1,6 @@
 """Run outside a robot control loop with a continuous stream containing angle:number.
 
-Set EXPRTS_API_URL, EXPRTS_DEVICE_TOKEN and EXPRTS_STREAM_ID. Stop with Ctrl+C.
+Set ATONODE_API_URL, ATONODE_DEVICE_TOKEN and ATONODE_STREAM_ID. Stop with Ctrl+C.
 The local 0.2.0.dev1 SDK source is required; PyPI 0.1.0 has no recorder API.
 """
 
@@ -9,13 +9,13 @@ import os
 import time
 from datetime import datetime, timezone
 
-from exprts_ai import ExprtsClient
+from atonode import AtonodeClient
 
 
 def main():
-    with ExprtsClient() as client:
+    with AtonodeClient() as client:
         with client.recorder(
-            os.environ["EXPRTS_STREAM_ID"], calibration={"version": "simulation-1"}
+            os.environ["ATONODE_STREAM_ID"], calibration={"version": "simulation-1"}
         ) as recorder:
             sequence = 0
             try:

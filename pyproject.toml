@@ -3,14 +3,14 @@ requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "exprts-ai"
-version = "0.2.0"
-description = "Exprts.ai robot connectivity, recording and data SDK"
+name = "atonode_sdk"
+version = "0.3.0"
+description = "Atonode robot connectivity, recording and data SDK"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-authors = [{name = "Exprts.ai"}]
+authors = [{name = "Atonode"}]
 dependencies = []
 classifiers = [
   "Development Status :: 3 - Alpha",
@@ -28,6 +28,7 @@ dev = ["pytest>=8", "build>=1.2", "twine>=6", "ruff>=0.11", "mypy>=1.15"]
 where = ["src"]
 
 [tool.setuptools.package-data]
+atonode = ["py.typed"]
 exprts_ai = ["py.typed"]
 
 [tool.pytest.ini_options]

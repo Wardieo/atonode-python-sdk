@@ -1,4 +1,4 @@
-"""Exprts.ai connectivity SDK. Install ``exprts-ai``; import ``exprts_ai``."""
+"""Atonode connectivity SDK. Legacy imports remain supported; new code should import ``atonode``."""
 
 from .client import ConnectionState, ConnectionStatus, ExprtsClient
 from .config import Config
@@ -19,7 +19,7 @@ from .recording import StreamRecorder
 from .storage import ProjectStorageClient
 from .sync import OfflineBuffer
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = [
     "ExprtsClient",
     "Config",

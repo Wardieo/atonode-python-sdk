@@ -67,7 +67,7 @@ class ExprtsClient:
             max_backoff=max_backoff,
             max_retry_after=max_retry_after,
         )
-        self._payload = {
+        self._payload: JSONDict = {
             "integration": integration,
             "runtime": runtime if runtime is not None else "python-" + platform.python_version(),
             "client_version": "0.2.0",
@@ -111,12 +111,46 @@ class ExprtsClient:
             else:
                 self._connected.clear()
 
+    def set_location(
+        self, latitude: float | None, longitude: float | None = None, *, source: str = "configured"
+    ) -> None:
+        """Cache a fix for subsequent heartbeats; no network or GPS discovery.
+
+        Pass None to stop sending fixes. The server retains the last reported position.
+        Call from your GPS integration when a fix changes, outside the control loop.
+        """
+        import math
+
+        if latitude is None:
+            with self._lock:
+                self._payload.pop("location", None)
+            return
+        if (
+            type(latitude) not in (int, float)
+            or type(longitude) not in (int, float)
+            or longitude is None
+            or not math.isfinite(latitude)
+            or not math.isfinite(longitude)
+            or not -90 <= latitude <= 90
+            or not -180 <= longitude <= 180
+            or source not in ("gps", "configured", "simulation")
+        ):
+            raise ConfigurationError("Valid latitude, longitude and location source are required")
+        with self._lock:
+            self._payload["location"] = {
+                "latitude": latitude,
+                "longitude": longitude,
+                "source": source,
+            }
+
     def _request(self, operation: str) -> DeviceInfo:
         with self._http_lock:
+            with self._lock:
+                payload = dict(self._payload) if operation == "heartbeat" else None
             result = DeviceInfo.parse(
                 self._transport.request(
                     operation,
-                    self._payload if operation == "heartbeat" else None,
+                    payload,
                 )
             )
             previous = self.status.device
@@ -245,6 +279,11 @@ class ExprtsClient:
 
     def __exit__(self, *_: object) -> None:
         self.stop()
+
+    def report_sync(self, report: JSONDict) -> JSONDict:
+        """Send a bounded offline-buffer report (blocking; use its worker)."""
+        with self._http_lock:
+            return self._transport.request("synchronization/report", report)
 
     def get_stream(self, stream_id: Identifier) -> JSONDict:
         """Fetch the assigned schema and recording policy (blocking)."""

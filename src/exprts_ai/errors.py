@@ -23,7 +23,7 @@ class APIError(ExprtsError):
     def __init__(self, status_code: int, retry_after: float | None = None):
         self.status_code = status_code
         self.retry_after = retry_after
-        super().__init__(f"Exprts API returned HTTP {status_code}")
+        super().__init__(f"Atonode API returned HTTP {status_code}")
 
     @property
     def retryable(self) -> bool:

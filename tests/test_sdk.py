@@ -7,7 +7,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
 
 import pytest
-
 from exprts_ai import (
     APIError,
     AuthenticationError,
@@ -304,7 +303,7 @@ def test_network_recovery_and_control_loop_independence(server, monkeypatch):
     def unstable(*args, **kwargs):
         attempts.append(1)
         if len(attempts) <= 2:
-            raise TransportError("Exprts connection unavailable")
+            raise TransportError("Atonode connection unavailable")
         return original(*args, **kwargs)
 
     monkeypatch.setattr(client._transport, "request", unstable)
@@ -363,3 +362,19 @@ def test_webots_example_keeps_control_loop_local(monkeypatch):
     monkeypatch.setenv("EXPRTS_DEVICE_TOKEN", "")
     runpy.run_path(str(Path(__file__).parents[1] / "examples/webots_controller.py"))
     assert steps == [32] * 5
+
+
+def test_location_is_optional_validated_and_sent_on_heartbeat(server):
+    client, requests, *_ = server
+    client.set_location(14.5995, 120.9842, source="gps")
+    client.heartbeat()
+    assert json.loads(requests[-1][3])["location"] == {
+        "latitude": 14.5995, "longitude": 120.9842, "source": "gps"
+    }
+    client.set_location(None)
+    client.heartbeat()
+    assert "location" not in json.loads(requests[-1][3])
+    with pytest.raises(ConfigurationError):
+        client.set_location(91, 0)
+    with pytest.raises(ConfigurationError):
+        client.set_location(True, 0)

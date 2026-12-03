@@ -44,7 +44,12 @@ class HTTPTransport:
         self._opener = build_opener(ProxyHandler({}), _NoRedirects())
 
     def request(self, operation: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        if operation not in ("verify", "heartbeat", "experiences/episodes") and not re.fullmatch(
+        if operation not in (
+            "verify",
+            "heartbeat",
+            "experiences/episodes",
+            "synchronization/report",
+        ) and not re.fullmatch(
             r"(?:streams/[0-9a-f-]{36}(?:/batches)?|experiences/tasks/[0-9a-f-]{36}|experiences/episodes/[0-9a-f-]{36}/(?:events|complete))",
             operation,
         ):
@@ -62,7 +67,7 @@ class HTTPTransport:
                 "Content-Type": "application/json",
                 "Accept": "application/json",
                 **({"Content-Encoding": "gzip"} if operation.endswith("/batches") else {}),
-                "User-Agent": "exprts-ai/0.2.0",
+                "User-Agent": "atonode_sdk/0.3.0",
             },
         )
         try:
@@ -77,7 +82,7 @@ class HTTPTransport:
             cls = AuthenticationError if status in (401, 403) else APIError
             raise cls(status, delay) from None
         except (URLError, OSError, TimeoutError, HTTPException):
-            raise TransportError("Exprts connection unavailable") from None
+            raise TransportError("Atonode connection unavailable") from None
         if len(raw) > MAX_RESPONSE_BYTES:
             raise ProtocolError("Device response exceeds size limit")
         try:

@@ -13,7 +13,7 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 from ._types import EpisodeWriter, FilePath, FileUploader, Identifier, JSONDict, StreamWriter
-from .errors import APIError, TransportError
+from .errors import APIError, ProtocolError, TransportError
 
 
 class _DirectoryLease:
@@ -293,6 +293,57 @@ class OfflineBuffer:
                 **counters,
             )
 
+    def report(self) -> JSONDict:
+        """Return a bounded diagnostic snapshot without customer payloads or paths."""
+        with self._lock:
+            status = self.status()
+            jobs = [
+                dict(
+                    id=r[0],
+                    operation=r[1],
+                    stream=r[2],
+                    attempts=r[3],
+                    blocked=bool(r[4]),
+                    error=r[5],
+                    size_bytes=r[6],
+                    samples=r[7],
+                    next_retry_at=float(r[8]),
+                )
+                for r in self.db.execute(
+                    "SELECT id,operation,stream,attempts,blocked,error,size,samples,due "
+                    "FROM jobs ORDER BY id LIMIT 25"
+                )
+            ]
+            receipts = [
+                dict(job_id=r[0], **json.loads(r[1]))
+                for r in self.db.execute("SELECT id,result FROM receipts ORDER BY id DESC LIMIT 25")
+            ]
+            return dict(
+                buffer_id=self.db.execute(
+                    "SELECT value FROM metadata WHERE key='scope'"
+                ).fetchone()[0],
+                **{
+                    k: status[k]
+                    for k in (
+                        "pending",
+                        "bytes",
+                        "blocked",
+                        "completed",
+                        "retries",
+                        "dropped_samples",
+                        "dropped_jobs",
+                        "worker_running",
+                        "worker_error",
+                    )
+                },
+                max_bytes=self.max_bytes,
+                max_jobs=self.max_jobs,
+                stream_bytes=self.stream_bytes,
+                overflow=self.overflow,
+                jobs=jobs,
+                receipts=receipts,
+            )
+
     def retry(self, job_id: int) -> None:
         with self._lock, self.db:
             self.db.execute("UPDATE jobs SET blocked=0,due=0,error=NULL WHERE id=?", (job_id,))
@@ -375,13 +426,16 @@ class OfflineBuffer:
                 # Keep only bounded identifiers/status; never store capabilities or credentials.
                 if isinstance(result, dict):
                     result = result.get("data", result)
-                    receipt = {
+                    receipt: dict[str, str] = {
                         k: str(result[k])[:100]
                         for k in ("id", "file_id", "status", "state")
                         if isinstance(result, dict) and k in result
                     }
                 else:
                     receipt = {}
+                from datetime import datetime, timezone
+
+                receipt["acknowledged_at"] = datetime.now(timezone.utc).isoformat()
                 self.db.execute("INSERT INTO receipts VALUES (?,?)", (job_id, json.dumps(receipt)))
                 self.db.execute(
                     "DELETE FROM receipts WHERE id NOT IN (SELECT id FROM receipts ORDER "
@@ -391,8 +445,17 @@ class OfflineBuffer:
                 self._increment("completed", 1)
             return True
 
-    def start(self, client: object) -> "OfflineBuffer":
+    def start(
+        self, client: object, *, report_interval_seconds: float | None = None
+    ) -> "OfflineBuffer":
         """Start background recovery outside control loops. Single consumer per directory."""
+        if report_interval_seconds is not None and not 30 <= report_interval_seconds <= 3600:
+            raise ValueError("Report interval must be 30–3600 seconds")
+        reporter = (
+            getattr(client, "report_sync", None) if report_interval_seconds is not None else None
+        )
+        if report_interval_seconds is not None and not callable(reporter):
+            raise ValueError("This client does not support device synchronization reports")
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return self
@@ -400,8 +463,26 @@ class OfflineBuffer:
             self._stop.clear()
 
             def run() -> None:
+                next_report = 0.0
                 while not self._stop.is_set():
                     try:
+                        if reporter is not None and time.monotonic() >= next_report:
+                            # Metadata reporting shares the existing background worker;
+                            # failures never block or discard queued customer data.
+                            next_report = time.monotonic() + float(report_interval_seconds or 30)
+                            try:
+                                reporter(self.report())
+                            except APIError as error:
+                                if not error.retryable:
+                                    next_report = float("inf")
+                                elif error.retry_after:
+                                    next_report = max(
+                                        next_report, time.monotonic() + min(error.retry_after, 3600)
+                                    )
+                            except ProtocolError:
+                                next_report = float("inf")
+                            except TransportError:
+                                pass
                         if not self.sync_once(client):
                             self._stop.wait(0.5)
                     except (sqlite3.Error, OSError):

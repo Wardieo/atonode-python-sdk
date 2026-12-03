@@ -65,10 +65,12 @@ class Config:
         return cls(
             api_url=api_url
             if api_url is not None
-            else os.environ.get("EXPRTS_API_URL", "https://api.exprts.ai"),
+            else os.environ.get(
+                "ATONODE_API_URL", os.environ.get("EXPRTS_API_URL", "https://api.atonode.com")
+            ),
             device_token=device_token
             if device_token is not None
-            else os.environ.get("EXPRTS_DEVICE_TOKEN", ""),
+            else os.environ.get("ATONODE_DEVICE_TOKEN", os.environ.get("EXPRTS_DEVICE_TOKEN", "")),
             timeout=timeout,
             max_backoff=max_backoff,
             max_retry_after=max_retry_after,

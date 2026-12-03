@@ -1,30 +1,32 @@
-# Exprts.ai Python SDK
+> Atonode 0.3.0 is prepared locally and has not been published. Install this checkout with `python -m pip install ./packages/python-sdk` from the platform root. After publication, the distribution name will be `atonode_sdk`. Existing `exprts-ai` releases remain available under their original name.
 
-SDK v0.2.0, for Python 3.10+. Distribution: **exprts-ai**. Import: **exprts_ai**. No runtime dependencies.
+# Atonode Python SDK
 
-Published on [PyPI](https://pypi.org/project/exprts-ai/0.2.0/). Source and quick-start documentation: [Wardieo/exprts-python-sdk](https://github.com/Wardieo/exprts-python-sdk).
+SDK v0.3.0 (unpublished), for Python 3.10+. Distribution: **atonode_sdk**. Import: **atonode**. No runtime dependencies.
+
+Previous releases are published on [PyPI](https://pypi.org/project/exprts-ai/0.2.0/). Source and quick-start documentation: [Wardieo/exprts-python-sdk](https://github.com/Wardieo/exprts-python-sdk).
 
 ## SDK 0.2.0 release
 
-Version 0.2.0 adds project tables, streams and recording policies, verified storage transfers, episodes, durable offline buffers, realtime subscriptions, datasets and external pipeline clients. It is published on PyPI. Install with `python -m pip install exprts-ai==0.2.0`.
+Version 0.2.0 adds project tables, streams and recording policies, verified storage transfers, episodes, durable offline buffers, realtime subscriptions, datasets and external pipeline clients. Those capabilities were published as `exprts-ai==0.2.0`. The new Atonode distribution is not published yet; use the local installation above.
 
 ## Quick start
 
 Register a robot in the customer dashboard and generate its **device credential**. A project API key cannot authenticate a device. Identity is determined by the server; do not supply robot or project IDs.
 
 ```bash
-python -m pip install exprts-ai==0.2.0
-export EXPRTS_API_URL=https://api.exprts.ai
-read -rs -p 'Device credential: ' EXPRTS_DEVICE_TOKEN
-export EXPRTS_DEVICE_TOKEN
+python -m pip install atonode_sdk==0.3.0
+export ATONODE_API_URL=https://api.atonode.com
+read -rs -p 'Device credential: ' ATONODE_DEVICE_TOKEN
+export ATONODE_DEVICE_TOKEN
 ```
 
 Use your actual API origin. HTTP is allowed only for `localhost`, `127.0.0.1` and `::1` development. URLs must not include `/v1`, credentials, a query, or a fragment. TLS certificate verification stays enabled; redirects and ambient HTTP proxies are disabled.
 
 ```python
-from exprts_ai import ExprtsClient
+from atonode import AtonodeClient
 
-with ExprtsClient(integration="custom") as client:
+with AtonodeClient(integration="custom") as client:
     # start() / entering the context launches a background thread immediately.
     # Put the existing robot application's loop here; do not wait on cloud access.
     run_local_robot_application()
@@ -33,13 +35,13 @@ with ExprtsClient(integration="custom") as client:
 For a blocking connectivity check outside a control loop:
 
 ```python
-from exprts_ai import ExprtsClient, ExprtsError
+from atonode import AtonodeClient, AtonodeError
 
-client = ExprtsClient()  # Reads EXPRTS_API_URL and EXPRTS_DEVICE_TOKEN.
+client = AtonodeClient()  # Reads ATONODE_API_URL and ATONODE_DEVICE_TOKEN.
 try:
     info = client.connect()  # GET /v1/device/verify, POST /v1/device/heartbeat.
     print(info.robot_id, info.heartbeat_interval_seconds)
-except ExprtsError as error:
+except AtonodeError as error:
     print(error)  # SDK error text excludes request credentials and server bodies.
 finally:
     client.close()
@@ -49,11 +51,11 @@ For local development, install a checkout with `python -m pip install /path/to/p
 
 ## API
 
-- `ExprtsClient(api_url=None, device_token=None, timeout=3, max_backoff=30, max_retry_after=300, integration="python", runtime=None)`: explicit arguments override environment variables. Default origin is `https://api.exprts.ai`; no connection occurs during initialization.
+- `AtonodeClient(api_url=None, device_token=None, timeout=3, max_backoff=30, max_retry_after=300, integration="python", runtime=None)`: explicit arguments override environment variables. Default origin is `https://api.atonode.com`; no connection occurs during initialization.
 - `verify() -> DeviceInfo`: blocking credential check, no retries. Does not record a heartbeat.
 - `heartbeat() -> DeviceInfo`: blocking single heartbeat, no retries.
 - `connect() -> DeviceInfo`: blocking verify followed by heartbeat, no retries.
-- `start() -> ExprtsClient`: background verification and heartbeats; duplicate running starts raise `RuntimeError`.
+- `start() -> AtonodeClient`: background verification and heartbeats; duplicate running starts raise `RuntimeError`.
 - `stop(timeout=None) -> bool` / `close()`: signal stop, interrupt retry waits and join. Returns false if a request is still in progress. Restart only once the old worker exits.
 - `wait_until_connected(timeout=10) -> bool`: optional bounded wait, outside control loops.
 - `status -> ConnectionStatus`: immutable snapshot with state, last device response and sanitized error text.
@@ -93,12 +95,12 @@ Apache License 2.0 applies to this SDK directory only. It does not license the s
 
 ## Tables and stream recording (0.2.0)
 
-PyPI `0.2.0` includes these APIs; the older `0.1.0` remains connectivity-only. APIs include `ExprtsClient.get_stream()`, `ingest_stream()`, `recorder()` and `ProjectDataClient` for typed table CRUD/history queries. Install `exprts-ai==0.2.0` to use these APIs. Recording is bounded and in memory, with dropped-sample counters; the later development extension also supports persistent historical synchronization through OfflineBuffer. Configure recorders outside safety-critical control loops.
+PyPI `0.2.0` includes these APIs; the older `0.1.0` remains connectivity-only. APIs include `AtonodeClient.get_stream()`, `ingest_stream()`, `recorder()` and `ProjectDataClient` for typed table CRUD/history queries. Use the local Atonode installation above for the examples below. Recording is bounded and in memory, with dropped-sample counters; the later development extension also supports persistent historical synchronization through OfflineBuffer. Configure recorders outside safety-critical control loops.
 
 
 ## Experiences and storage (0.2.0)
 
-Version `0.2.0` also provides `ProjectExperienceClient` (tasks, episodes, original events and completion), `ProjectStorageClient` (verified multipart uploads and checksum-verified downloads), and robot-scoped `ExprtsClient.get_task`, `create_episode`, `append_events` and `complete_episode`. These are blocking methods: call from a separate collection worker, outside safety-critical control loops. The local development version now also includes `OfflineBuffer` for bounded persistent synchronization and `ProjectRealtimeClient` for authenticated cursor subscriptions. These additions are included in PyPI 0.2.0.
+Version `0.2.0` also provides `ProjectExperienceClient` (tasks, episodes, original events and completion), `ProjectStorageClient` (verified multipart uploads and checksum-verified downloads), and robot-scoped `AtonodeClient.get_task`, `create_episode`, `append_events` and `complete_episode`. These are blocking methods: call from a separate collection worker, outside safety-critical control loops. The local development version now also includes `OfflineBuffer` for bounded persistent synchronization and `ProjectRealtimeClient` for authenticated cursor subscriptions. These additions are included in PyPI 0.2.0.
 
 Use project clients only on trusted servers, with `tasks:read/write`, `episodes:read/write` and `storage:read/write` scopes as needed. Keep operation idempotency keys and source event sequences stable when retrying. Finalized episodes and original events cannot be edited. Raw camera/depth data uses verified storage files; telemetry links use persisted stream batch file IDs. Devices use their own credentials for episode collection and cannot impersonate another robot; project storage keys must stay on trusted backend services.
 
@@ -125,3 +127,34 @@ must use signed-in sessions rather than embedding project API keys.
 Version 0.2.0 exports `ProjectDatasetClient` and `ProjectPipelineClient` for trusted server applications. They use project-scoped API keys, immutable dataset manifests, bounded raw downloads and existing verified Storage transfers. `ProjectExperienceClient.export_episodes()` and `.download_episodes()` retrieve original event metadata and associated files. These additions are not part of the published connectivity-only v0.1.0 release.
 
 Dataset registration accepts selected completed episode IDs, verified imported files (roles: `data`, `annotation`, `evaluation`), observation/action field descriptions and an idempotency key. Download methods require a separately configured `ProjectStorageClient` with `storage:read`; default maximum total size is 1 GiB. Format declarations do not convert or validate third-party file formats. Webhook configuration requires `pipelines:write` and backend encryption configuration. Keep project API keys out of browser clients and robot control loops.
+
+### Synchronization monitoring (development SDK)
+
+The development SDK can report bounded queue metadata to the Synchronization workspace. This addition is not included in the published 0.2.0 package. Start the existing background worker with reporting enabled:
+
+```python
+buffer.start(client, report_interval_seconds=30)
+```
+
+Reporting is optional and uses existing device credentials. It sends queue summaries, up to 25 pending job descriptors and 25 acknowledgment receipts, without sample payloads, file contents or local paths. Report failures do not clear queued data. The dashboard displays the last reported state and marks reports stale after three minutes; it cannot inspect an offline robot’s current queue. Remote retry, pause and discard controls are not supported.
+
+### Optional robot location (development SDK)
+
+Supply a GPS fix or a configured deployment position before starting the client. No coordinates are inferred from connectivity. The development SDK includes the cached position in its existing background heartbeats:
+
+```python
+client.set_location(14.5995, 120.9842, source="configured")
+client.start()
+# GPS integration: client.set_location(latitude, longitude, source="gps")
+# Stop reporting fixes: client.set_location(None)
+```
+
+The map retains the last reported location and server receipt timestamp when offline. Receipt time is not GPS measurement time. Reload the project overview to see updated positions. This API is not included in published SDK 0.2.0.
+
+## Rename compatibility
+
+New applications use `from atonode import AtonodeClient` and `AtonodeError`. Project clients and recorders are exported from `atonode` with their existing class names. The new distribution includes the legacy `exprts_ai` module; `AtonodeClient` and `ExprtsClient` refer to the same class, and `AtonodeError` and `ExprtsError` refer to the same exception type. Avoid installing both distributions in one environment because they contain the same legacy module. Use a clean environment when migrating.
+
+Configuration priority is explicit constructor arguments, then `ATONODE_API_URL` / `ATONODE_DEVICE_TOKEN`, then their legacy `EXPRTS_*` equivalents. An explicitly empty new setting does not fall back to a legacy credential. The default API origin is `https://api.atonode.com`. Existing token formats and webhook headers remain unchanged.
+
+Official SDK product: **Atonode Python SDK**. The new GitHub repository name is **`atonode-python-sdk`**. The existing source URL remains in use until the remote repository is renamed; local configuration does not rename the hosted repository. The future robot agent is **Atonode Agent**.

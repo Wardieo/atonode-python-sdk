@@ -3,8 +3,8 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-
 from exprts_ai import APIError, OfflineBuffer, TransportError
+from exprts_ai.errors import ProtocolError
 
 
 def spool(tmp_path, **kw):
@@ -136,3 +136,47 @@ def test_recorder_closes_into_durable_queue_without_network(tmp_path):
     c.ingest_stream.assert_not_called()
     assert b.sync_once(c)
     b.close()
+
+
+def test_report_contains_only_bounded_metadata_and_receipt_ack_time(tmp_path):
+    b = spool(tmp_path)
+    stream = str(uuid4())
+    for _ in range(30):
+        b.enqueue(
+            "ingest_stream",
+            {"samples": [{"private": "never in report"}]},
+            stream_id=stream,
+            samples=1,
+        )
+    report = b.report()
+    assert report["pending"] == 30 and len(report["jobs"]) == 25
+    assert "never in report" not in str(report)
+    assert all("payload" not in row for row in report["jobs"])
+    client = Mock()
+    client.ingest_stream.return_value = {"file_id": str(uuid4())}
+    assert b.sync_once(client)
+    receipt = b.report()["receipts"][0]
+    assert receipt["job_id"] == 1 and receipt["acknowledged_at"]
+    assert "private" not in str(receipt)
+    b.close()
+
+
+@pytest.mark.parametrize("report_error", [TransportError, ProtocolError])
+def test_reporting_is_opt_in_and_does_not_delete_queue_on_report_failure(tmp_path, report_error):
+    b = spool(tmp_path)
+    client = Mock()
+    called = threading.Event()
+    b.enqueue("create_episode", {"task_id": str(uuid4())})
+    delivered = threading.Event()
+    client.create_episode.side_effect = lambda *args, **kwargs: delivered.set()
+
+    def reporting(payload):
+        called.set()
+        raise report_error()
+
+    client.report_sync.side_effect = reporting
+    b.start(client, report_interval_seconds=30)
+    assert called.wait(2)
+    assert delivered.wait(2)
+    assert b.close()
+    assert client.report_sync.call_count == 1

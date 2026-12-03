@@ -2,11 +2,11 @@
 
 import threading
 
-from exprts_ai import ExprtsClient
+from atonode import AtonodeClient
 
 if __name__ == "__main__":
     try:
-        with ExprtsClient(integration="python-demo"):
+        with AtonodeClient(integration="python-demo"):
             threading.Event().wait()  # Replace with your independent application loop.
     except KeyboardInterrupt:
         pass
