@@ -1,7 +1,7 @@
 """Run outside a robot control loop with a continuous stream containing angle:number.
 
 Set ATONODE_API_URL, ATONODE_DEVICE_TOKEN and ATONODE_STREAM_ID. Stop with Ctrl+C.
-The local 0.2.0.dev1 SDK source is required; PyPI 0.1.0 has no recorder API.
+Uses the Atonode 0.4.0 candidate; install the reviewed wheel until publication.
 """
 
 import math

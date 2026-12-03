@@ -1,3 +1,35 @@
+# Atonode SDK 0.4.0 — release candidate
+
+Status: prepared locally; not published or tagged. Latest published version: 0.3.1.
+
+- Recording policy protocol 2: named triggers, pre/post windows, bounded rolling history,
+  policy batch limits and background configuration acknowledgment/application reports.
+- Synchronization: bounded automatic attempt budgets, paced recovery, restart-stable buffer
+  identity, additive queue timestamps and bounded diagnostic attempt reports.
+- Optional Linux SDK-host system telemetry, project configuration and local opt-out.
+- Existing imports, device credentials, source timestamps, checksums, idempotency and
+  quota-backed storage/ingestion remain in place. No remote robot controls were added.
+- Requires the matching backend through migration 0025 for new capabilities. Recorders do
+  not hot-reload; safely recreate them. Unsupported host measurements are omitted.
+
+Release process: commit/push reviewed SDK-only changes, pass Python 3.10–3.14 CI, then publish
+GitHub Release `v0.4.0` from that exact reviewed commit. The existing `publish.yml` builds and
+publishes through PyPI Trusted Publishing after the `pypi` environment allows it. A normal
+push only runs checks. Never upload a replacement for an existing immutable PyPI version.
+Confirm the Trusted Publisher repository is `Wardieo/atonode-python-sdk`, workflow
+`publish.yml`, environment `pypi`; local configuration cannot prove the remote grant exists.
+
+Local source/wheel/source-archive checks and artifact hashes are recorded in the platform's
+`release-artifacts/sdk/0.4.0/release-check.json` after successful validation. CI on this new
+commit, public publication and fresh PyPI installation are separate pending steps. Tests use
+synthetic endpoints; real robot/cloud acceptance is not implied.
+
+## Historical release notes
+
+The records below describe earlier candidates at their original validation dates. Statements
+about billing restrictions or unpublished 0.3.1 are historical; 0.3.1 is now published and
+GitHub Actions is working again.
+
 ## Unreleased Milestone 5 additions
 
 Optional SDK-host CPU/memory and supported battery/thermal collection on the background client,

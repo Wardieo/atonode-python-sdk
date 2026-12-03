@@ -68,7 +68,7 @@ class HTTPTransport:
                 "Content-Type": "application/json",
                 "Accept": "application/json",
                 **({"Content-Encoding": "gzip"} if operation.endswith("/batches") else {}),
-                "User-Agent": "atonode_sdk/0.3.1",
+                "User-Agent": "atonode_sdk/0.4.0",
             },
         )
         try:

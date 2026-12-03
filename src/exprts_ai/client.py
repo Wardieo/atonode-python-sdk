@@ -71,7 +71,7 @@ class ExprtsClient:
         self._payload: JSONDict = {
             "integration": integration,
             "runtime": runtime if runtime is not None else "python-" + platform.python_version(),
-            "client_version": "0.3.1",
+            "client_version": "0.4.0",
         }
         for value in self._payload.values():
             if (

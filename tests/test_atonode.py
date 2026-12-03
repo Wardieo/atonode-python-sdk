@@ -11,7 +11,7 @@ def test_public_names_keep_legacy_identity():
     assert atonode.AtonodeError is exprts_ai.ExprtsError
     for name in exprts_ai.__all__:
         assert getattr(atonode, name) is getattr(exprts_ai, name)
-    assert atonode.__version__ == "0.3.1"
+    assert atonode.__version__ == "0.4.0"
 
 
 def test_configuration_precedence(monkeypatch):

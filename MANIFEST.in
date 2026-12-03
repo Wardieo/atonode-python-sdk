@@ -2,5 +2,6 @@ include LICENSE README.md RELEASE.md
 recursive-include src *.py py.typed
 recursive-include tests *.py
 recursive-include examples *.py
-include .github/workflows/ci.yml
+recursive-include tools *.py
+include .github/workflows/ci.yml .github/workflows/publish.yml
 global-exclude *.pyc

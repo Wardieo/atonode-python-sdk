@@ -22,9 +22,9 @@ Robot { controller "sdk_smoke" supervisor TRUE }
 """)
 (root / "controllers/sdk_smoke/sdk_smoke.py").write_text("""import json,time,os
 from controller import Supervisor
-from exprts_ai import ExprtsClient
+from atonode import AtonodeClient
 robot=Supervisor()
-client=ExprtsClient(integration="webots",max_backoff=.1).start()
+client=AtonodeClient(integration="webots",max_backoff=.1,system_telemetry=False).start()
 start=time.monotonic(); steps=0; offline_steps=0; states=set()
 while robot.step(32)!=-1 and time.monotonic()-start<6:
     steps+=1; states.add(client.status.state.value)
@@ -80,8 +80,8 @@ server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 env = dict(
     os.environ,
-    EXPRTS_API_URL=f"http://127.0.0.1:{server.server_port}",
-    EXPRTS_DEVICE_TOKEN="exprts_dev_" + "a" * 24 + "_" + "b" * 43,
+    ATONODE_API_URL=f"http://127.0.0.1:{server.server_port}",
+    ATONODE_DEVICE_TOKEN="atonode_dev_" + "a" * 24 + "_" + "b" * 43,
     PYTHONPATH=str(Path(__file__).resolve().parents[1] / "src"),
     SDK_SMOKE_RESULT=str(root / "result.json"),
     LIBGL_ALWAYS_SOFTWARE="1",
