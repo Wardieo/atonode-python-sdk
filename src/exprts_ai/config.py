@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from .errors import ConfigurationError
 
-_TOKEN = re.compile(r"exprts_dev_[0-9a-f]{24}_[A-Za-z0-9_-]{43}\Z")
+_TOKEN = re.compile(r"(?:atonode|exprts)_dev_[0-9a-f]{24}_[A-Za-z0-9_-]{43}\Z")
 
 
 @dataclass(frozen=True)

@@ -1,8 +1,8 @@
-> Atonode 0.3.0 is prepared locally and has not been published. Install this checkout with `python -m pip install ./packages/python-sdk` from the platform root. After publication, the distribution name will be `atonode_sdk`. Existing `exprts-ai` releases remain available under their original name.
+> Atonode 0.3.1 is prepared locally and has not been published. Install this checkout with `python -m pip install ./packages/python-sdk` from the platform root. After publication, the distribution name will be `atonode_sdk`. Existing `exprts-ai` releases remain available under their original name.
 
 # Atonode Python SDK
 
-SDK v0.3.0 (unpublished), for Python 3.10+. Distribution: **atonode_sdk**. Import: **atonode**. No runtime dependencies.
+SDK v0.3.1 (unpublished), for Python 3.10+. Distribution: **atonode_sdk**. Import: **atonode**. No runtime dependencies.
 
 Previous releases are published on [PyPI](https://pypi.org/project/exprts-ai/0.2.0/). Source and quick-start documentation: [Wardieo/exprts-python-sdk](https://github.com/Wardieo/exprts-python-sdk).
 
@@ -15,7 +15,7 @@ Version 0.2.0 adds project tables, streams and recording policies, verified stor
 Register a robot in the customer dashboard and generate its **device credential**. A project API key cannot authenticate a device. Identity is determined by the server; do not supply robot or project IDs.
 
 ```bash
-python -m pip install atonode_sdk==0.3.0
+python -m pip install ./packages/python-sdk
 export ATONODE_API_URL=https://api.atonode.com
 read -rs -p 'Device credential: ' ATONODE_DEVICE_TOKEN
 export ATONODE_DEVICE_TOKEN
@@ -158,3 +158,13 @@ New applications use `from atonode import AtonodeClient` and `AtonodeError`. Pro
 Configuration priority is explicit constructor arguments, then `ATONODE_API_URL` / `ATONODE_DEVICE_TOKEN`, then their legacy `EXPRTS_*` equivalents. An explicitly empty new setting does not fall back to a legacy credential. The default API origin is `https://api.atonode.com`. Existing token formats and webhook headers remain unchanged.
 
 Official SDK product: **Atonode Python SDK**. The new GitHub repository name is **`atonode-python-sdk`**. The existing source URL remains in use until the remote repository is renamed; local configuration does not rename the hosted repository. The future robot agent is **Atonode Agent**.
+
+## Atonode credential prefixes
+
+Newly issued project API keys use `atonode_sk_`; robot credentials use `atonode_dev_`. The local SDK accepts these and existing legacy credentials. Published SDK 0.3.0 does not accept the new prefixes: install this checkout until the next SDK release is published. Existing credentials remain valid; never edit a credential prefix manually because the entire credential is authenticated. Rotate credentials through the dashboard after upgrading clients to obtain the new prefixes.
+
+## Upgrade robots for 0.3.1
+
+Version 0.3.0 is published; 0.3.1 is prepared locally and adds Atonode-prefixed credential support. Until publication, install this checkout with the robot interpreter: `/absolute/path/to/my_project/.venv/bin/python -m pip install /absolute/path/to/atonode/packages/python-sdk`. After publication use `python -m pip install --upgrade atonode_sdk==0.3.1`. Verify with `python -c "from atonode import __version__; print(__version__)"`. Configure Webots to use that virtual environment's Python executable.
+
+Set `ATONODE_API_URL=http://localhost:8000` for the local backend (use the operator's HTTPS origin for deployment), `ATONODE_DEVICE_TOKEN` for the robot credential and `ATONODE_API_KEY` for the camera example's project key. Project clients take `api_key` explicitly; they do not automatically read this setting. The camera example accepts `.atonode-local.json` in the Webots project root and falls back to the existing local configuration. Keep credentials private. Upgrade clients before rotating credentials; do not edit their prefixes manually.

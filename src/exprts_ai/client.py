@@ -70,13 +70,15 @@ class ExprtsClient:
         self._payload: JSONDict = {
             "integration": integration,
             "runtime": runtime if runtime is not None else "python-" + platform.python_version(),
-            "client_version": "0.2.0",
+            "client_version": "0.3.1",
         }
         for value in self._payload.values():
             if (
                 not isinstance(value, str)
                 or not 1 <= len(value.strip()) <= 100
                 or any(ord(c) < 32 for c in value)
+                or "atonode_dev_" in value
+                or "atonode_sk_" in value
                 or "exprts_dev_" in value
                 or "exprts_sk_" in value
             ):

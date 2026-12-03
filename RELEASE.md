@@ -1,3 +1,14 @@
+# Atonode Python SDK 0.3.1 release preparation
+
+Status: prepared locally, not published. Distribution: `atonode_sdk`; import: `atonode`. Repository: https://github.com/Wardieo/atonode-python-sdk.
+
+- Accept `atonode_dev_` robot credentials and `atonode_sk_` project API keys.
+- Preserve existing credentials and reject credential material in client metadata.
+- Report SDK version 0.3.1 in device metadata and HTTP User-Agent.
+- Upgrade robot virtual environments before rotating credentials. See README upgrade instructions.
+
+Push reviewed SDK changes, wait for supported Python CI jobs, then publish GitHub release `v0.3.1` to trigger `publish.yml`. Verify a fresh PyPI installation and real robot authentication, heartbeat and upload before marking acceptance complete. Historical records follow.
+
 # SDK v0.1.0 release preparation
 
 Released on 2026-12-01 through local Twine upload. Repository: https://github.com/Wardieo/exprts-python-sdk. PyPI: https://pypi.org/project/exprts-ai/0.1.0/. Keep the main platform repository private. The steps below remain a checklist for future releases.

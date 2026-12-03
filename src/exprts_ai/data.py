@@ -31,7 +31,7 @@ class ProjectDataClient:
             )
         ):
             raise ValueError("Use an HTTPS API origin")
-        if not re.fullmatch(r"exprts_sk_[0-9a-f]{24}_[A-Za-z0-9_-]{43}", api_key):
+        if not re.fullmatch(r"(?:atonode|exprts)_sk_[0-9a-f]{24}_[A-Za-z0-9_-]{43}", api_key):
             raise ValueError("Project API key required")
         if not 0 < timeout <= 60:
             raise ValueError("Invalid timeout")

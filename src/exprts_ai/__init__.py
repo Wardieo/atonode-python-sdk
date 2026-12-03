@@ -19,7 +19,7 @@ from .recording import StreamRecorder
 from .storage import ProjectStorageClient
 from .sync import OfflineBuffer
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 __all__ = [
     "ExprtsClient",
     "Config",
