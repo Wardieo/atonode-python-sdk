@@ -59,6 +59,7 @@ class ExprtsClient:
         max_retry_after: float = 300.0,
         integration: str = "python",
         runtime: str | None = None,
+        system_telemetry: bool = True,
     ):
         self._config = Config.from_env(
             api_url=api_url,
@@ -86,6 +87,13 @@ class ExprtsClient:
                     "Client metadata must be 1–100 characters "
                     "without credentials or control characters"
                 )
+        self._system_enabled = system_telemetry
+        self._system_config: JSONDict = {}
+        self._system_due = 0.0
+        self._system_config_due = 0.0
+        from .system_telemetry import SystemSampler
+
+        self._system_sampler = SystemSampler()
         self._transport = HTTPTransport(self._config)
         self._http_lock = threading.Lock()
         self._lock = threading.RLock()
@@ -244,6 +252,7 @@ class ExprtsClient:
                         self.verify()
                         verified = True
                     result = self.heartbeat()
+                    self._collect_system_telemetry()
                     delay = 1.0
                     self._stop.wait(result.heartbeat_interval_seconds)
                 except AuthenticationError as error:
@@ -276,6 +285,56 @@ class ExprtsClient:
             if self._stop.is_set():
                 self._set_status(ConnectionState.STOPPED)
 
+    def _collect_system_telemetry(self) -> None:
+        """Best-effort, bounded host telemetry on the background connectivity worker."""
+        import time
+        from datetime import datetime, timezone
+        from uuid import uuid4
+
+        if not self._system_enabled or time.monotonic() < self._system_due:
+            return
+        self._system_due = time.monotonic() + 60
+        try:
+            if time.monotonic() >= self._system_config_due:
+                self._system_config_due = time.monotonic() + 60
+                with self._http_lock:
+                    self._system_config = self._transport.request(
+                        "system-telemetry/configuration", {}
+                    )
+            cfg = self._system_config
+            if cfg.get("enabled") is not True or not isinstance(cfg.get("stream_id"), str):
+                return
+            interval = max(30, min(600, int(cfg.get("interval_seconds", 60))))
+            self._system_due = time.monotonic() + interval
+            allowed = cfg.get("enabled_metrics", [])
+            values = {
+                k: v
+                for k, v in self._system_sampler.read().items()
+                if k == "measurement_source" or k in allowed
+            }
+            if len(values) < 2:
+                return
+            self.ingest_stream(
+                cfg["stream_id"],
+                {
+                    "idempotency_key": uuid4().hex,
+                    "schema_version": cfg["schema_version"],
+                    "samples": [
+                        {
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "sequence": time.time_ns(),
+                            "values": values,
+                        }
+                    ],
+                    "capture": "continuous",
+                    "calibration": {"monitored_device": "sdk_host"},
+                },
+            )
+        except Exception:
+            # Unsupported hosts/servers, quota failures and revoked permissions must
+            # never change connectivity state or block robot control.
+            return
+
     def __enter__(self) -> "ExprtsClient":
         return self.start()
 
@@ -301,6 +360,15 @@ class ExprtsClient:
         with self._http_lock:
             return self._transport.request(
                 "streams/" + str(UUID(str(stream_id))) + "/batches", batch
+            )
+
+    def report_recording_policy(self, stream_id: Identifier, report: JSONDict) -> JSONDict:
+        """Report device-applied policy and bounded local diagnostics (blocking)."""
+        from uuid import UUID
+
+        with self._http_lock:
+            return self._transport.request(
+                "streams/" + str(UUID(str(stream_id))) + "/configuration-report", report
             )
 
     def recorder(self, stream_id: Identifier, **options: Any) -> "StreamRecorder":

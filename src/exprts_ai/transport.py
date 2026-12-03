@@ -49,8 +49,9 @@ class HTTPTransport:
             "heartbeat",
             "experiences/episodes",
             "synchronization/report",
+            "system-telemetry/configuration",
         ) and not re.fullmatch(
-            r"(?:streams/[0-9a-f-]{36}(?:/batches)?|experiences/tasks/[0-9a-f-]{36}|experiences/episodes/[0-9a-f-]{36}/(?:events|complete))",
+            r"(?:streams/[0-9a-f-]{36}(?:/batches|/configuration-report)?|experiences/tasks/[0-9a-f-]{36}|experiences/episodes/[0-9a-f-]{36}/(?:events|complete))",
             operation,
         ):
             raise ValueError("Unsupported device operation")

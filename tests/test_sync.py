@@ -181,3 +181,97 @@ def test_reporting_is_opt_in_and_does_not_delete_queue_on_report_failure(tmp_pat
     assert delivered.wait(2)
     assert b.close()
     assert client.report_sync.call_count == 1
+
+
+def test_retry_budget_and_explicit_recovery_preserve_attempts(tmp_path):
+    b = spool(tmp_path, max_attempts=2)
+    b.enqueue("create_episode", {})
+    c = Mock()
+    c.create_episode.side_effect = TransportError()
+    assert not b.sync_once(c)
+    b.db.execute("UPDATE jobs SET due=0")
+    b.db.commit()
+    assert not b.sync_once(c)
+    assert b.status()["blocked"] == 1
+    assert not b.sync_once(c)
+    assert c.create_episode.call_count == 2
+    b.retry(1)
+    c.create_episode.side_effect = None
+    c.create_episode.return_value = {"id": str(uuid4())}
+    assert b.sync_once(c)
+    events = b.report()["events"]
+    assert [e["outcome"] for e in events] == ["acknowledged", "failed", "failed"]
+    assert events[0]["attempts"] == 3
+    assert all(e["created_at"] and e["first_attempt_at"] for e in events)
+    assert all(e["duration_seconds"] >= 0 for e in events)
+    b.close()
+
+
+def test_ack_loss_replay_preserves_timestamps_key_and_single_remote_record(tmp_path):
+    b = spool(tmp_path)
+    original = {"samples": [{"timestamp": "2025-01-01T00:00:00Z", "sequence": 99}]}
+    b.enqueue("ingest_stream", original, stream_id=str(uuid4()), samples=1)
+    remote = {}
+    c = Mock()
+
+    def ingest(stream, payload):
+        key = payload["idempotency_key"]
+        remote.setdefault(key, dict(payload))
+        if c.ingest_stream.call_count == 1:
+            raise TransportError()
+        return {"id": str(uuid4())}
+
+    c.ingest_stream.side_effect = ingest
+    assert not b.sync_once(c)
+    assert b.report()["pending"] == 1
+    b.close()
+    b = spool(tmp_path)
+    b.retry(1)
+    assert b.sync_once(c)
+    assert len(remote) == 1
+    assert next(iter(remote.values()))["samples"] == original["samples"]
+    assert b.report()["pending"] == 0
+    assert len(b.report()["events"]) == 2
+    b.close()
+
+
+def test_worker_paces_reconnection_and_event_history_is_bounded(tmp_path):
+    import time
+
+    b = spool(tmp_path, sync_interval_seconds=0.15)
+    for _ in range(3):
+        b.enqueue("create_episode", {})
+    c = Mock()
+    sent = []
+    done = threading.Event()
+
+    def send(**kw):
+        sent.append(time.monotonic())
+        if len(sent) == 3:
+            done.set()
+        return {"status": "completed"}
+
+    c.create_episode.side_effect = send
+    b.start(c)
+    assert done.wait(3)
+    b._stop.set()
+    b._thread.join(2)
+    assert all(end - start >= 0.14 for start, end in zip(sent, sent[1:], strict=False))
+    for _ in range(105):
+        b.enqueue("create_episode", {})
+        assert b.sync_once(c)
+    assert b.db.execute("SELECT count(*) FROM sync_events").fetchone()[0] == 100
+    assert len(b.report()["events"]) == 25
+    b.close()
+
+
+def test_buffer_instance_identity_survives_restart_and_differs_across_directories(tmp_path):
+    b = spool(tmp_path / "one")
+    identity = b.report()["buffer_id"]
+    b.close()
+    b = spool(tmp_path / "one")
+    assert b.report()["buffer_id"] == identity
+    b.close()
+    b = spool(tmp_path / "two")
+    assert b.report()["buffer_id"] != identity
+    b.close()

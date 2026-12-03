@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -59,6 +60,8 @@ class OfflineBuffer:
         max_jobs: int = 10000,
         stream_bytes: int = 8 * 1024 * 1024,
         overflow: str = "reject",
+        max_attempts: int = 10,
+        sync_interval_seconds: float = 0.5,
     ) -> None:
         if not scope or len(scope) > 500:
             raise ValueError("Stable origin/project/robot scope required")
@@ -66,6 +69,12 @@ class OfflineBuffer:
             raise ValueError("Invalid buffer limits")
         if overflow not in ("reject", "drop_oldest"):
             raise ValueError("Unknown overflow policy")
+        if type(max_attempts) is not int or not 1 <= max_attempts <= 100:
+            raise ValueError("Maximum attempts must be 1–100")
+        if not 0.1 <= sync_interval_seconds <= 60:
+            raise ValueError("Synchronization interval must be 0.1–60 seconds")
+        self.max_attempts = max_attempts
+        self.sync_interval_seconds = sync_interval_seconds
         self.directory = Path(directory)
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.directory.is_symlink():
@@ -99,6 +108,22 @@ class OfflineBuffer:
         CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY AUTOINCREMENT,
             stream TEXT NOT NULL, samples INTEGER NOT NULL, reason TEXT NOT NULL);
         """)
+        # Additive SQLite upgrade preserves existing queue payloads and stable keys.
+        columns = {r[1] for r in self.db.execute("PRAGMA table_info(jobs)")}
+        for name, kind in (
+            ("created_at", "TEXT"),
+            ("first_attempt_at", "TEXT"),
+            ("last_attempt_at", "TEXT"),
+            ("first_failure_at", "TEXT"),
+            ("retry_base", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if name not in columns:
+                self.db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS sync_events ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, metadata TEXT NOT NULL)"
+        )
+        self._next_send = 0.0
         fingerprint = hashlib.sha256(scope.encode()).hexdigest()
         with self.db:
             existing = self.db.execute("SELECT value FROM metadata WHERE key='scope'").fetchone()
@@ -106,7 +131,17 @@ class OfflineBuffer:
                 self._guard.close()
                 raise ValueError("Buffer belongs to another origin/project/robot")
             self.db.execute("INSERT OR IGNORE INTO metadata VALUES ('scope', ?)", (fingerprint,))
-            for key in ("dropped_samples", "dropped_jobs", "completed", "retries"):
+            self.db.execute(
+                "INSERT OR IGNORE INTO metadata VALUES ('buffer_id', ?)",
+                (hashlib.sha256((fingerprint + uuid4().hex).encode()).hexdigest(),),
+            )
+            for key in (
+                "dropped_samples",
+                "dropped_jobs",
+                "completed",
+                "retries",
+                "acknowledged_bytes",
+            ):
                 self.db.execute("INSERT OR IGNORE INTO metadata VALUES (?, ?)", (key, "0"))
 
     def _increment(self, key: str, value: int) -> None:
@@ -201,6 +236,10 @@ class OfflineBuffer:
                     samples,
                 ),
             )
+            self.db.execute(
+                "UPDATE jobs SET created_at=? WHERE id=?",
+                (datetime.now(timezone.utc).isoformat(), cursor.lastrowid),
+            )
             return cursor.lastrowid
 
     def enqueue_file(
@@ -241,7 +280,7 @@ class OfflineBuffer:
             ):
                 self._increment("dropped_jobs", 1)
                 return None
-            return self.db.execute(
+            cursor = self.db.execute(
                 "INSERT INTO jobs(operation,stream,payload,digest,size,samples,blob) "
                 "VALUES (?,?,?,?,?,0,?)",
                 (
@@ -252,7 +291,12 @@ class OfflineBuffer:
                     size,
                     blob,
                 ),
-            ).lastrowid
+            )
+            self.db.execute(
+                "UPDATE jobs SET created_at=? WHERE id=?",
+                (datetime.now(timezone.utc).isoformat(), cursor.lastrowid),
+            )
+            return cursor.lastrowid
 
     def status(self) -> JSONDict:
         with self._lock:
@@ -261,7 +305,9 @@ class OfflineBuffer:
             ).fetchone()
             counters = {
                 k: int(v)
-                for k, v in self.db.execute("SELECT key,value FROM metadata WHERE key!='scope'")
+                for k, v in self.db.execute(
+                    "SELECT key,value FROM metadata WHERE key NOT IN ('scope','buffer_id')"
+                )
             }
             jobs = [
                 dict(
@@ -308,9 +354,14 @@ class OfflineBuffer:
                     size_bytes=r[6],
                     samples=r[7],
                     next_retry_at=float(r[8]),
+                    created_at=r[9],
+                    first_attempt_at=r[10],
+                    last_attempt_at=r[11],
+                    first_failure_at=r[12],
                 )
                 for r in self.db.execute(
-                    "SELECT id,operation,stream,attempts,blocked,error,size,samples,due "
+                    "SELECT id,operation,stream,attempts,blocked,error,size,samples,due, "
+                    "created_at,first_attempt_at,last_attempt_at,first_failure_at "
                     "FROM jobs ORDER BY id LIMIT 25"
                 )
             ]
@@ -320,7 +371,7 @@ class OfflineBuffer:
             ]
             return dict(
                 buffer_id=self.db.execute(
-                    "SELECT value FROM metadata WHERE key='scope'"
+                    "SELECT value FROM metadata WHERE key='buffer_id'"
                 ).fetchone()[0],
                 **{
                     k: status[k]
@@ -336,17 +387,35 @@ class OfflineBuffer:
                         "worker_error",
                     )
                 },
+                pending_records=self.db.execute(
+                    "SELECT coalesce(sum(samples),0) FROM jobs"
+                ).fetchone()[0],
+                pending_files=self.db.execute(
+                    "SELECT count(*) FROM jobs WHERE operation='upload_file'"
+                ).fetchone()[0],
+                acknowledged_bytes=status["acknowledged_bytes"],
                 max_bytes=self.max_bytes,
                 max_jobs=self.max_jobs,
                 stream_bytes=self.stream_bytes,
                 overflow=self.overflow,
+                max_attempts=self.max_attempts,
+                sync_interval_seconds=self.sync_interval_seconds,
+                events=[
+                    json.loads(r[0])
+                    for r in self.db.execute(
+                        "SELECT metadata FROM sync_events ORDER BY id DESC LIMIT 25"
+                    )
+                ],
                 jobs=jobs,
                 receipts=receipts,
             )
 
     def retry(self, job_id: int) -> None:
         with self._lock, self.db:
-            self.db.execute("UPDATE jobs SET blocked=0,due=0,error=NULL WHERE id=?", (job_id,))
+            self.db.execute(
+                "UPDATE jobs SET blocked=0,due=0,error=NULL,retry_base=attempts WHERE id=?",
+                (job_id,),
+            )
 
     def discard(self, job_id: int) -> None:
         with self._lock, self.db:
@@ -363,12 +432,48 @@ class OfflineBuffer:
         """Send at most one FIFO job. Safe to retry after a process crash."""
         with self._lock:
             row = self.db.execute(
-                "SELECT id,operation,stream,payload,digest,attempts,due,blocked FROM "
+                "SELECT id,operation,stream,payload,digest,attempts,due,blocked,"
+                "size,samples,created_at,first_attempt_at,first_failure_at,retry_base FROM "
                 "jobs ORDER BY id LIMIT 1"
             ).fetchone()
             if not row or row[7] or row[6] > time.time():
                 return False
-            job_id, op, stream, raw, digest, attempts, _, _ = row
+            (
+                job_id,
+                op,
+                stream,
+                raw,
+                digest,
+                attempts,
+                _,
+                _,
+                size,
+                samples,
+                created,
+                first,
+                failed,
+                retry_base,
+            ) = row
+            started = datetime.now(timezone.utc).isoformat()
+            clock = time.monotonic()
+            with self.db:
+                self.db.execute(
+                    "UPDATE jobs SET first_attempt_at=coalesce(first_attempt_at,?),"
+                    "last_attempt_at=? WHERE id=?",
+                    (started, started, job_id),
+                )
+            event = dict(
+                job_id=job_id,
+                operation=op,
+                size_bytes=size,
+                samples=samples,
+                attempts=attempts + 1,
+                created_at=created,
+                first_attempt_at=first or started,
+                last_attempt_at=started,
+                first_failure_at=failed,
+            )
+
             try:
                 blob_row = self.db.execute("SELECT blob FROM jobs WHERE id=?", (job_id,)).fetchone()
                 blob = blob_row[0] or b""
@@ -415,11 +520,22 @@ class OfflineBuffer:
                     if retryable
                     else "validation_or_integrity"
                 )
+                blocked = not retryable or attempts + 1 - retry_base >= self.max_attempts
+                event.update(
+                    outcome="failed",
+                    error=code,
+                    blocked=blocked,
+                    first_failure_at=failed or started,
+                    finished_at=datetime.now(timezone.utc).isoformat(),
+                    duration_seconds=max(0, time.monotonic() - clock),
+                )
                 with self.db:
                     self.db.execute(
-                        "UPDATE jobs SET attempts=attempts+1,due=?,blocked=?,error=? WHERE id=?",
-                        (time.time() + delay, int(not retryable), code, job_id),
+                        "UPDATE jobs SET attempts=attempts+1,due=?,blocked=?,error=?,"
+                        "first_failure_at=coalesce(first_failure_at,?) WHERE id=?",
+                        (time.time() + delay, int(blocked), code, started, job_id),
                     )
+                    self._event(event)
                     self._increment("retries", int(retryable))
                 return False
             with self.db:
@@ -433,9 +549,14 @@ class OfflineBuffer:
                     }
                 else:
                     receipt = {}
-                from datetime import datetime, timezone
-
                 receipt["acknowledged_at"] = datetime.now(timezone.utc).isoformat()
+                event.update(
+                    outcome="acknowledged",
+                    acknowledged_at=receipt["acknowledged_at"],
+                    finished_at=receipt["acknowledged_at"],
+                    duration_seconds=max(0, time.monotonic() - clock),
+                )
+                self._event(event)
                 self.db.execute("INSERT INTO receipts VALUES (?,?)", (job_id, json.dumps(receipt)))
                 self.db.execute(
                     "DELETE FROM receipts WHERE id NOT IN (SELECT id FROM receipts ORDER "
@@ -443,7 +564,16 @@ class OfflineBuffer:
                 )
                 self.db.execute("DELETE FROM jobs WHERE id=?", (job_id,))
                 self._increment("completed", 1)
+                self._increment("acknowledged_bytes", size)
             return True
+
+    def _event(self, event: JSONDict) -> None:
+        """Bounded attempt observations, committed atomically with queue state."""
+        self.db.execute("INSERT INTO sync_events(metadata) VALUES (?)", (json.dumps(event),))
+        self.db.execute(
+            "DELETE FROM sync_events WHERE id NOT IN "
+            "(SELECT id FROM sync_events ORDER BY id DESC LIMIT 100)"
+        )
 
     def start(
         self, client: object, *, report_interval_seconds: float | None = None
@@ -483,8 +613,11 @@ class OfflineBuffer:
                                 next_report = float("inf")
                             except TransportError:
                                 pass
-                        if not self.sync_once(client):
-                            self._stop.wait(0.5)
+                        # One consumer and a minimum interval prevent a reconnection burst.
+                        if time.monotonic() >= self._next_send:
+                            self.sync_once(client)
+                            self._next_send = time.monotonic() + self.sync_interval_seconds
+                        self._stop.wait(min(0.5, self.sync_interval_seconds))
                     except (sqlite3.Error, OSError):
                         self._worker_error = "local_storage_unavailable"
                         return

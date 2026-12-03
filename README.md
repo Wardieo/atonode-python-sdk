@@ -168,3 +168,55 @@ Newly issued project API keys use `atonode_sk_`; robot credentials use `atonode_
 Version 0.3.0 is published; 0.3.1 is prepared locally and adds Atonode-prefixed credential support. Until publication, install this checkout with the robot interpreter: `/absolute/path/to/my_project/.venv/bin/python -m pip install /absolute/path/to/atonode/packages/python-sdk`. After publication use `python -m pip install --upgrade atonode_sdk==0.3.1`. Verify with `python -c "from atonode import __version__; print(__version__)"`. Configure Webots to use that virtual environment's Python executable.
 
 Set `ATONODE_API_URL=http://localhost:8000` for the local backend (use the operator's HTTPS origin for deployment), `ATONODE_DEVICE_TOKEN` for the robot credential and `ATONODE_API_KEY` for the camera example's project key. Project clients take `api_key` explicitly; they do not automatically read this setting. The camera example accepts `.atonode-local.json` in the Webots project root and falls back to the existing local configuration. Keep credentials private. Upgrade clients before rotating credentials; do not edit their prefixes manually.
+
+## Unreleased: recording policy protocol 2
+
+The working checkout adds bounded pre/post-event capture, named application events, cooldowns, rolling payload/time limits, policy batching and background device configuration reports. These additions are not yet a published SDK release. Install this checkout in your controller environment to test them.
+
+```python
+# Construct before your control loop; fetches the assigned cloud policy.
+recorder = client.recorder(STREAM_ID)
+try:
+    # In your existing sensor loop, with increasing source timestamps/sequences:
+    recorder.record(values, timestamp=captured_at, sequence=sequence)
+    if application_detected_impact:
+        accepted = recorder.trigger(event="impact")
+finally:
+    recorder.close()  # Bounded shutdown; optional OfflineBuffer preserves pending jobs.
+```
+
+Configure the matching event name and pre/post/cooldown limits in Recording Policies. Triggers do not run arbitrary cloud expressions. `record()` and `trigger()` perform no HTTP requests. Actual uploads and compact application reports run in the recorder worker. A successful cloud save does not imply device application. Existing recorders do not hot-reload: safely drain/recreate them to fetch another version. Do not retag old queued samples after a configuration/schema change.
+
+Default rolling limits are 100 samples, 16 MiB serialized payload and 3,600 seconds; actual pre-history is also bounded by the trigger window. Oldest rolling observations are evicted. Pending upload queues remain separate. Device reports contain counts, byte usage, capacity, observed call frequency and timestamps, never sample payloads. Reports can be stale; they do not prove live robot connectivity. Explicit `batch_size` arguments may lower, but cannot exceed, the configured cloud cap.
+
+See the platform's `docs/recording-policies.md` for protocol fields, bounds, delivery states and API contracts.
+
+
+### Unreleased: synchronization reliability (Milestone 4)
+
+The working checkout adds `OfflineBuffer(..., max_attempts=10,
+sync_interval_seconds=0.5)`. The existing single background consumer paces sends after
+reconnection and blocks a job when its automatic attempt budget is exhausted. Permanent
+errors still block immediately. After resolving the cause, `buffer.retry(job_id)` starts
+a new budget cycle while preserving cumulative attempts and original idempotency keys.
+Caller-invoked `sync_once()` remains blocking and caller-scheduled.
+
+Reports now include bounded attempt history, original payload bytes acknowledged,
+pending records/files and available lifecycle timestamps. SDK call durations are not
+network throughput or end-to-end delivery latency. The local ring retains 100 events,
+reports at most 25, and is not exhaustive. Existing SQLite queues upgrade additively;
+source timestamps, digests, quota checks, multipart recovery and atomic acknowledgment
+cleanup remain intact. Deploy backend migration 0024 first, then install the checkout
+and safely restart the worker. This is not a PyPI release. See
+`docs/synchronization-workspace.md` in the application repository for APIs and limits.
+
+### Unreleased: supported SDK-host telemetry (Milestone 5)
+
+`AtonodeClient.start()` now collects supported Linux host CPU/memory and available battery/thermal
+interfaces on its background worker, using the existing schema-validated stream batch API.
+It identifies the monitored computer as `sdk_host`, including simulator hosts; missing measurements
+are omitted rather than fabricated. Project Telemetry settings control collection intervals,
+enabled fields, future retention and opt-out. Pass `system_telemetry=False` to disable locally.
+Failures do not change heartbeat state. Deploy backend migration 0025 and install this checkout;
+these additions have not been published. See application `docs/monitoring-alerts.md` for sources,
+bounds, threshold semantics and configuration refresh behavior.

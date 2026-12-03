@@ -1,3 +1,22 @@
+## Unreleased Milestone 5 additions
+
+Optional SDK-host CPU/memory and supported battery/thermal collection on the background client,
+with server-configured fields, interval and future retention. Existing stream ingestion and
+quotas apply. `system_telemetry=False` opts out locally. Unsupported hosts report no invented
+measurements. Requires migration 0025; not published to PyPI.
+
+## Unreleased Milestone 4 additions
+
+OfflineBuffer now supports bounded attempt budgets and paced background recovery,
+persistent buffer instance identities, additive SQLite timestamps and bounded attempt
+observations. Device reports carry optional pending record/file totals, acknowledged
+original payload bytes and local scheduling limits. Deploy application migration 0024
+before installing this checkout on robots. These changes have not been published.
+
+## Unreleased working-tree additions — Milestone 3
+
+Recording policy protocol 2 adds bounded named triggers, pre/post windows, cooldowns, rolling byte/time limits, configurable batching and background configuration acknowledgment/application reports. Existing recorder instances do not hot-reload. No PyPI upload, version tag or release publication has been performed for these additions. Run the SDK release checks and fresh installation acceptance before publishing a new version.
+
 # Atonode Python SDK 0.3.1 release preparation
 
 Status: prepared locally, not published. Distribution: `atonode_sdk`; import: `atonode`. Repository: https://github.com/Wardieo/atonode-python-sdk.
